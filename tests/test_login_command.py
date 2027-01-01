@@ -183,7 +183,7 @@ class TestRouteLogins:
         assert 'DEEPSEEK_API_KEY="sk-ds-secret"' in body
         cfg = load_config()
         assert cfg.get("provider.default") == "deepseek"
-        assert cfg.get("deepseek.model") == "deepseek-chat"
+        assert cfg.get("deepseek.model") == "deepseek-flash"
         assert "sk-ds-secret" not in out
 
     def test_keyless_route_login_selects_without_key(self, isolated_cfg):

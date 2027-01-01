@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from agentic_swmm.providers.selection import resolve_selection
+from agentic_swmm.providers.routes import ROUTES
 
 
 @pytest.fixture()
@@ -44,7 +45,7 @@ def test_route_table_supplies_model_when_config_has_none(isolated_home):
     _write_config(isolated_home, '[provider]\ndefault = "groq"\n')
     selection = resolve_selection()
     assert selection.route == "groq"
-    assert selection.model == "llama-3.3-70b-versatile"
+    assert selection.model == ROUTES["groq"].default_model == "openai/gpt-oss-120b"
 
 
 def test_env_model_override_wins_over_route_default(isolated_home, monkeypatch):

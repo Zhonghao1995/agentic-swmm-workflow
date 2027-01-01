@@ -145,8 +145,11 @@ def post_json_with_retry(
             )
             from agentic_swmm.providers.model_check import model_not_found_hint
 
-            message += model_not_found_hint(exc.code, detail)
-            if exc.code in AUTH_STATUSES:
+            model_hint = model_not_found_hint(exc.code, detail)
+            message += model_hint
+            # A 403 that names an unserved model is not a key problem: the
+            # model remedy stands alone, without the "sign in again" advice.
+            if exc.code in AUTH_STATUSES and not model_hint:
                 if _GATEWAY_SAFE_MODE_MARKER in message:
                     message += _GATEWAY_SAFE_MODE_HINT
                 else:

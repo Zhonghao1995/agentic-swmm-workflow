@@ -43,7 +43,7 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from agentic_swmm.agent.flag_naming import register_example_flag
 from agentic_swmm.config import config_dir
@@ -146,11 +146,26 @@ def is_healthy(timeout: float = 3.0) -> bool:
     request, and a port probe calls that "ready" forever: the repair was
     gated behind "nothing is listening", so a running-but-refusing gateway
     was the one state that could never heal itself.
+
+    The probe carries the route's key when one is configured. A gateway
+    whose config names api-keys answers 401 to a keyless request while
+    serving every keyed one, so the keyless probe called a working gateway
+    "refusing" and would have restarted it (F-179, 2027-01-01).
     """
+    headers: dict[str, str] = {}
     try:
-        with urlopen(  # noqa: S310 - fixed loopback URL
-            f"http://127.0.0.1:{GATEWAY_PORT}/v1/models", timeout=timeout
-        ) as response:
+        from agentic_swmm.agent.provider_preflight import provider_key_value
+
+        key = provider_key_value("codex")
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+    except Exception:  # noqa: BLE001 - no key is a valid state; probe keyless
+        pass
+    try:
+        request = Request(  # noqa: S310 - fixed loopback URL
+            f"http://127.0.0.1:{GATEWAY_PORT}/v1/models", headers=headers
+        )
+        with urlopen(request, timeout=timeout) as response:  # noqa: S310
             return 200 <= response.status < 300
     except Exception:
         return False

@@ -435,4 +435,11 @@ def configured_provider(model: str | None = None) -> Any:
     from agentic_swmm.providers.selection import resolve_selection
 
     selection = resolve_selection(explicit_model=model)
-    return make_provider(selection.route, model=selection.model)
+    chosen = selection.model
+    if not (model or "").strip():
+        # A config that still pins a model the route stopped serving drafts
+        # through the sibling the session would use (F-177).
+        from agentic_swmm.agent.provider_preflight import served_model
+
+        chosen, _note = served_model(selection.route, selection.model)
+    return make_provider(selection.route, model=chosen)

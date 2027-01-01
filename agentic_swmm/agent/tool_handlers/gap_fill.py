@@ -71,7 +71,12 @@ def _build_default_llm_provider() -> Any:
     from agentic_swmm.providers.selection import resolve_selection
 
     selection = resolve_selection()
-    return make_provider(selection.route, model=selection.model)
+    # The model the session itself would call: a config that still pins a
+    # model the route stopped serving is answered by its sibling (F-177).
+    from agentic_swmm.agent.provider_preflight import served_model
+
+    chosen, _note = served_model(selection.route, selection.model)
+    return make_provider(selection.route, model=chosen)
 
 
 def _is_tty_for_l5() -> bool:

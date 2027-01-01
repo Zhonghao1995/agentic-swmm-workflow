@@ -111,7 +111,7 @@ class TestHappyPaths:
 
         def probe(url, **kw):
             if url == f"{alternate}/models":
-                return {"data": [{"id": "gpt-5.6-sol"}]}
+                return {"data": [{"id": "gpt-6.2-sol"}]}
             return None
 
         script = Script(answers=["codex", "", "n"], secrets=[""])
@@ -125,7 +125,7 @@ class TestHappyPaths:
         assert result is not None
         assert result.route == "codex"
         assert result.base_url == alternate
-        assert result.model == "gpt-5.6-sol"
+        assert result.model == "gpt-6.2-sol"
 
     def test_remote_primary_offers_detected_ollama_fallback(self):
         def probe(url, **kw):

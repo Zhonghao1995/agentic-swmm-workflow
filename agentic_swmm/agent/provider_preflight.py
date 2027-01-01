@@ -252,6 +252,33 @@ def provider_key_value(provider_name: str) -> str | None:
     return _config_file_key_value(_aiswmm_config_path(), provider_name)
 
 
+def served_model(route: str, model: str | None) -> tuple[str | None, str | None]:
+    """The model to call on ``route`` in place of the configured one, and a note when there is one.
+
+    :func:`agentic_swmm.providers.model_check.served_model` with this
+    machine's key and base URL for the route. The session, the proposal
+    drafter and the gap fill ask here, so a config that still pins a model
+    the route stopped serving keeps working. (A fallback route's client is
+    built from its configured model as before.) A check must never break a
+    session: any failure returns the model unchanged.
+    """
+    try:
+        from agentic_swmm.config import load_config
+        from agentic_swmm.providers import model_check
+        from agentic_swmm.providers.routes import resolved_base_url
+
+        if route not in ROUTES:
+            return model, None
+        return model_check.served_model(
+            route,
+            model,
+            key=provider_key_value(route),
+            base_url=resolved_base_url(route, load_config().get),
+        )
+    except Exception:  # noqa: BLE001 - a probe must never break a session
+        return model, None
+
+
 def provider_key_present(provider_name: str) -> bool:
     """Return True when ``provider_name`` is usable credential-wise.
 
