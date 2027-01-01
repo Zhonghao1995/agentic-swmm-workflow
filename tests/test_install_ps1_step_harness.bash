@@ -121,7 +121,32 @@ done
 grep -q "'checkout', '--detach', '--force', 'FETCH_HEAD'" "$BOOT" \
   || fail "bootstrap.ps1 must force the detached checkout, or untracked npm lockfiles block the upgrade"
 
-# --- 7. Optional: real parse when PowerShell is available -------------------
+# --- 7. A native command's stderr must not fail a step ----------------------
+# pip 26.3 (2026-11) began printing a BuildBackendWarning to stderr on every
+# successful editable install. Run-Step captures with *>&1 under
+# $ErrorActionPreference = 'Stop', where Windows PowerShell 5.1 turns the first
+# stderr line of a native command into a terminating error, so every Windows
+# install failed at "Python deps install" with that warning as its whole
+# output (CI red from 2026-11-09). The exit code is the verdict, not stderr.
+native="$(ps_function "$INSTALL" 'Invoke-Native' | strip_comments)"
+[[ -n "$native" ]] || fail "Invoke-Native not found in $INSTALL"
+grep -q "\$ErrorActionPreference = 'Continue'" <<<"$native" \
+  || fail "Invoke-Native must run the command under \$ErrorActionPreference = 'Continue'"
+grep -qF '2>&1 | ForEach-Object { "$_" }' <<<"$native" \
+  || fail "Invoke-Native must merge stderr into the output as plain strings"
+for fn in Install-PythonPackages Do-PythonVenv Do-PythonDeps Do-McpInstall; do
+  body="$(ps_function "$INSTALL" "$fn" | strip_comments)"
+  [[ -n "$body" ]] || fail "$fn not found in $INSTALL"
+  if grep -qE '^\s*& .*(pip install|-m venv|npm (ci|install))' <<<"$body"; then
+    fail "$fn runs pip, venv or npm bare: its stderr becomes a terminating error under Run-Step; use Invoke-Native"
+  fi
+done
+grep -qF "Invoke-Native \$VenvPython @('-m', 'pip', 'install', '-e', \$RepoRoot)" "$INSTALL" \
+  || fail "the editable install must go through Invoke-Native"
+grep -qF "Invoke-Native 'npm' @('ci')" "$INSTALL" \
+  || fail "npm ci must go through Invoke-Native"
+
+# --- 8. Optional: real parse when PowerShell is available -------------------
 if command -v pwsh >/dev/null 2>&1; then
   for f in "$INSTALL" "$BOOT"; do
     pwsh -NoProfile -Command "
