@@ -193,6 +193,41 @@ def test_the_error_of_a_real_call_carries_the_remedy_for_each_shape() -> None:
     assert model_not_found_hint(500, '{"error":{"code":"model_not_found"}}') == ""
 
 
+def _failed_call(status: int, body: str, *, attempts: int = 1) -> str:
+    """The error a real call raises for an HTTP failure, as the shell prints it."""
+    import io
+    import urllib.error
+    from unittest import mock
+
+    from agentic_swmm.providers import _http
+
+    def opener(request, timeout=None):
+        raise urllib.error.HTTPError("http://localhost:8317/v1/chat/completions", status, "x", {}, io.BytesIO(body.encode()))
+
+    with pytest.raises(_http.ProviderHTTPError) as caught:
+        _http.post_json_with_retry(
+            mock.Mock(),
+            timeout=1,
+            provider_label="Local gateway",
+            auth_hint=" - your AISWMM_CODEX_API_KEY is missing",
+            max_attempts=attempts,
+            opener=opener,
+            sleep=lambda _s: None,
+        )
+    return str(caught.value)
+
+
+def test_a_failed_call_ends_with_the_remedy_for_the_shape_it_met() -> None:
+    assert "aiswmm setup" in _failed_call(*REFUSED_400)
+    suspended = _failed_call(*SUSPENDED_503, attempts=3)
+    assert "aiswmm doctor" in suspended and "aiswmm gateway login" in suspended
+    # a 403 that names an unserved model is not a key problem
+    forbidden = _failed_call(403, '{"error":{"message":"no access to model x","code":"model_not_found"}}')
+    assert "aiswmm setup" in forbidden and "AISWMM_CODEX_API_KEY is missing" not in forbidden
+    # any other 403 keeps the key advice
+    assert "AISWMM_CODEX_API_KEY is missing" in _failed_call(403, '{"error":"invalid_api_key"}')
+
+
 # --- the swap ------------------------------------------------------------------------
 
 
