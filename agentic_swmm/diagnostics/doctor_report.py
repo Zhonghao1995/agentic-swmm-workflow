@@ -953,6 +953,13 @@ _OPTOUT_FLAGS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _call_decides(route: str) -> bool:
+    from agentic_swmm.providers.routes import ROUTES
+
+    spec = ROUTES.get(route)
+    return bool(spec is not None and spec.call_decides)
+
+
 def render_configured_model_line(status: LLMProviderStatus) -> str:
     """One line saying whether the route serves the configured model.
 
@@ -983,6 +990,10 @@ def render_configured_model_line(status: LLMProviderStatus) -> str:
     if status.configured_model in offered:
         if status.model_answers is True:
             return f"  {label} - listed by the gateway and answers a call"
+        if _call_decides(status.default_provider):
+            # A call was made and settled nothing: a timeout, a gateway
+            # error, or a block the gateway lifts by itself.
+            return f"  {label} - listed by the gateway, but a call did not confirm it; run doctor again"
         return f"  {label} - listed by the gateway"
     shown = ", ".join(offered[:5]) + (", ..." if len(offered) > 5 else "")
     if status.model_answers is True:

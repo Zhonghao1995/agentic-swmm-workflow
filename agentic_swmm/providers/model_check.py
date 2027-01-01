@@ -25,6 +25,7 @@ builds a provider from the configured model asks :func:`served_model`.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import replace
@@ -67,6 +68,12 @@ SESSION_PROBE_TIMEOUT_S = 8.0
 #: per turn; the call that decides is made once. Only a settled answer is
 #: kept: a model that answered, or a replacement that did.
 _SERVED: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+
+#: When an undecided check (a timeout, a gateway error, nothing on the menu
+#: answered) was last made. It is asked again, but not on every turn: an
+#: upstream outage must not add a stall to each one.
+_UNDECIDED_AT: dict[tuple[str, str], float] = {}
+RETRY_UNDECIDED_AFTER_S = 60.0
 
 
 def _probe_json(url: str, headers: dict[str, str], timeout: float) -> Any | None:
@@ -299,26 +306,35 @@ def served_model(
     the command line is the user's call and never comes here.
 
     Routes without a ``detect_url`` are returned as configured, with no
-    call. On the others the listing is read first; a call is made when the
-    model is missing from it, or always on a ``call_decides`` route. A
-    settled answer is kept for the process; an undecided one (no gateway, a
-    timeout, nothing on the menu answered) is asked again next time.
+    call. On the others the listing is read first. A ``call_decides`` route
+    is always called. Any other route is called only for a model its
+    listing lacks, and never when the listing reads empty: a local
+    runtime's listing is what is installed, a call there can load a model
+    into memory, and Ollama's own listing format reads as empty here. A
+    settled answer is kept for the process; an undecided one (a timeout, a
+    gateway error, nothing on the menu answered) is asked again after
+    :data:`RETRY_UNDECIDED_AFTER_S`, not on every turn.
     """
     spec = ROUTES.get(route)
     if spec is None or not spec.detect_url or not model:
         return model, None
     spec = at_base_url(spec, base_url)
-    cached = _SERVED.get((route, model))
+    cache_key = (route, model)
+    cached = _SERVED.get(cache_key)
     if cached is not None:
         return cached
+    asked = _UNDECIDED_AT.get(cache_key)
+    if asked is not None and time.monotonic() - asked < RETRY_UNDECIDED_AFTER_S:
+        return model, None
     offered = offered_models(spec, key=key)
     if offered is None:
         return model, None
-    if not spec.call_decides and model in offered:
-        _SERVED[(route, model)] = (model, None)
+    if not spec.call_decides and (not offered or model in offered):
+        _SERVED[cache_key] = (model, None)
         return model, None
     answers = model_answers(spec, model, key=key, offered=offered, timeout=SESSION_PROBE_TIMEOUT_S)
     if answers is None:
+        _UNDECIDED_AT[cache_key] = time.monotonic()
         return model, None
     chosen, note = reconcile_model(
         spec,
@@ -330,7 +346,9 @@ def served_model(
         ),
     )
     if answers is True or chosen != model:
-        _SERVED[(route, model)] = (chosen, note)
+        _SERVED[cache_key] = (chosen, note)
+    else:
+        _UNDECIDED_AT[cache_key] = time.monotonic()
     return chosen, note
 
 
@@ -340,8 +358,9 @@ def model_not_found_hint(status: int, detail: str) -> str:
         return " The configured model is not offered by this route; run `aiswmm setup` to pick an offered model."
     if model_suspended(status, detail):
         return (
-            " The gateway has no login serving this model right now: run `aiswmm doctor` "
-            "(it names a model that answers), or sign in again with `aiswmm gateway login`."
+            " The gateway has no login serving this model right now: `aiswmm doctor` tells "
+            "whether the model is still served and names one that answers when it is not; "
+            "if the login expired, `aiswmm gateway login` signs in again."
         )
     return ""
 
@@ -351,6 +370,7 @@ def route_spec(name: str) -> RouteSpec | None:
 
 
 __all__ = [
+    "RETRY_UNDECIDED_AFTER_S",
     "SESSION_PROBE_TIMEOUT_S",
     "at_base_url",
     "first_answering_sibling",

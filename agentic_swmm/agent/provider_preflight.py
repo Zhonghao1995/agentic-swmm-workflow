@@ -256,10 +256,11 @@ def served_model(route: str, model: str | None) -> tuple[str | None, str | None]
     """The model to call on ``route`` in place of the configured one, and a note when there is one.
 
     :func:`agentic_swmm.providers.model_check.served_model` with this
-    machine's key and base URL for the route. Every place that builds a
-    provider from the configured model asks here, so a config that still
-    pins a model the route stopped serving keeps working. A check must
-    never break a session: any failure returns the model unchanged.
+    machine's key and base URL for the route. The session, the proposal
+    drafter and the gap fill ask here, so a config that still pins a model
+    the route stopped serving keeps working. (A fallback route's client is
+    built from its configured model as before.) A check must never break a
+    session: any failure returns the model unchanged.
     """
     try:
         from agentic_swmm.config import load_config

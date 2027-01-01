@@ -188,7 +188,7 @@ def test_the_error_of_a_real_call_carries_the_remedy_for_each_shape() -> None:
     assert "aiswmm setup" in model_not_found_hint(404, '{"error":{"code":"model_not_found"}}')
     assert "aiswmm setup" in model_not_found_hint(*REFUSED_400)
     suspended = model_not_found_hint(*SUSPENDED_503)
-    assert "aiswmm doctor" in suspended and "aiswmm gateway login" in suspended
+    assert "`aiswmm doctor`" in suspended and "`aiswmm gateway login`" in suspended
     assert model_not_found_hint(404, "no such route") == ""
     assert model_not_found_hint(500, '{"error":{"code":"model_not_found"}}') == ""
 
@@ -304,14 +304,18 @@ class _Gateway:
     def __init__(self, monkeypatch, listing: list[str] | None, answers: dict[str, tuple[int, str]]):
         self.listing = listing
         self.answers = answers
+        self.payload: Any = None  # a raw listing body, for a runtime with its own format
         self.calls: list[str] = []
         self.listed: list[str] = []
         monkeypatch.setattr(model_check, "_probe_json", self._get)
         monkeypatch.setattr(model_check, "_post_probe", self._post)
         monkeypatch.setattr(model_check, "_SERVED", {})
+        monkeypatch.setattr(model_check, "_UNDECIDED_AT", {})
 
     def _get(self, url, headers, timeout):
         self.listed.append(url)
+        if self.payload is not None:
+            return self.payload
         return None if self.listing is None else {"data": [{"id": name} for name in self.listing]}
 
     def _post(self, url, headers, payload, timeout):
@@ -356,10 +360,14 @@ def test_a_pin_that_answers_costs_one_call_per_process_and_says_nothing(monkeypa
     assert gateway.calls == ["gpt-6.2-sol"] and len(gateway.listed) == 1
 
 
-def test_an_undecided_check_keeps_the_pin_and_asks_again_next_turn(monkeypatch) -> None:
+def test_an_undecided_check_keeps_the_pin_and_is_asked_again_later_not_every_turn(monkeypatch) -> None:
     gateway = _Gateway(monkeypatch, ["gpt-6.2-sol"], {"gpt-6.2-sol": (502, "bad gateway")})
-    for _ in range(2):
+    for _ in range(3):  # an upstream outage must not add a stall to each turn
         assert served_model("codex", "gpt-6.2-sol", key="k") == ("gpt-6.2-sol", None)
+    assert gateway.calls == ["gpt-6.2-sol"]
+    monkeypatch.setattr(model_check, "RETRY_UNDECIDED_AFTER_S", 0.0)
+    gateway.answers["gpt-6.2-sol"] = OK_200  # the outage is over
+    assert served_model("codex", "gpt-6.2-sol", key="k") == ("gpt-6.2-sol", None)
     assert gateway.calls == ["gpt-6.2-sol", "gpt-6.2-sol"]
 
 
@@ -370,13 +378,17 @@ def test_a_suspension_that_left_the_listing_alone_is_not_acted_on(monkeypatch) -
     assert gateway.calls == ["gpt-6.2-sol"]
 
 
-def test_nothing_on_the_menu_answers_keeps_the_pin_says_so_and_asks_again(monkeypatch) -> None:
-    # An expired login: every model fails. The pin stays, and a later turn re-checks.
+def test_nothing_on_the_menu_answers_keeps_the_pin_says_so_and_asks_again_later(monkeypatch) -> None:
+    # An expired login: every model fails. The pin stays and the check is not repeated each turn.
     gateway = _Gateway(monkeypatch, ["gpt-6-luna"], {"gpt-5.6-sol": SUSPENDED_503})
-    for _ in range(2):
-        model, note = served_model("codex", "gpt-5.6-sol", key="k")
-        assert model == "gpt-5.6-sol" and note is not None and "Check the login" in note
-    assert gateway.calls.count("gpt-5.6-sol") == 2
+    model, note = served_model("codex", "gpt-5.6-sol", key="k")
+    assert model == "gpt-5.6-sol" and note is not None and "Check the login" in note
+    assert served_model("codex", "gpt-5.6-sol", key="k") == ("gpt-5.6-sol", None)
+    assert gateway.calls.count("gpt-5.6-sol") == 1
+    # once the login is back, a later check swaps as usual
+    monkeypatch.setattr(model_check, "RETRY_UNDECIDED_AFTER_S", 0.0)
+    gateway.answers["gpt-6.2-sol"] = OK_200
+    assert served_model("codex", "gpt-5.6-sol", key="k")[0] == "gpt-6.2-sol"
 
 
 def test_no_gateway_means_no_call(monkeypatch) -> None:
@@ -386,11 +398,21 @@ def test_no_gateway_means_no_call(monkeypatch) -> None:
 
 
 def test_a_local_runtime_is_called_only_for_a_model_its_listing_lacks(monkeypatch) -> None:
-    gateway = _Gateway(monkeypatch, ["llama3.1:8b"], {})
-    assert served_model("ollama", "llama3.1:8b") == ("llama3.1:8b", None)
+    gateway = _Gateway(monkeypatch, ["qwen3-coder-30b"], {})
+    assert served_model("lmstudio", "qwen3-coder-30b") == ("qwen3-coder-30b", None)
     assert gateway.calls == []  # listed: a call could load the model into memory
-    assert served_model("ollama", "qwen3:8b") == ("qwen3:8b", None)
-    assert gateway.calls == ["qwen3:8b"]
+    assert served_model("lmstudio", "another-model") == ("another-model", None)
+    assert gateway.calls == ["another-model"]
+
+
+def test_ollama_is_never_called_whatever_its_listing_says(monkeypatch) -> None:
+    # Ollama lists in its own format, which reads as empty here. A blind
+    # call would load the model into memory at every session start.
+    gateway = _Gateway(monkeypatch, None, {})
+    gateway.payload = {"models": [{"name": "llama3.1:8b", "model": "llama3.1:8b"}]}
+    for pin in ("llama3.1:8b", "llama3.1", "qwen3:8b"):
+        assert served_model("ollama", pin) == (pin, None)
+    assert gateway.calls == []
 
 
 def test_routes_without_a_listing_and_an_unset_model_are_left_alone(monkeypatch) -> None:
@@ -497,7 +519,11 @@ def test_doctor_points_at_the_login_when_nothing_on_the_menu_answers() -> None:
 def test_doctor_line_for_a_listed_model_an_unprobed_route_and_an_empty_listing() -> None:
     listed = ("gpt-5.6-sol", "gpt-6.2-sol")
     assert "listed by the gateway and answers a call" in render_configured_model_line(_status(offered_models=listed, model_answers=True))
-    assert render_configured_model_line(_status(offered_models=listed)).endswith("- listed by the gateway")
+    # on the codex route a call was made; when it settles nothing, the line says so
+    assert "a call did not confirm it" in render_configured_model_line(_status(offered_models=listed))
+    # a local runtime is not called for a model it lists
+    local = _status(default_provider="lmstudio", offered_models=("m",), configured_model="m")
+    assert render_configured_model_line(local).endswith("- listed by the gateway")
     assert "not probed" in render_configured_model_line(_status(offered_models=None))
     assert "lists no models" in render_configured_model_line(_status(offered_models=()))
 
@@ -544,7 +570,18 @@ def test_doctor_makes_one_call_for_a_pin_that_answers(monkeypatch, isolated_conf
 def test_doctor_makes_no_call_without_a_gateway_or_for_a_listed_local_model(monkeypatch, isolated_config_dir) -> None:
     gateway = _Gateway(monkeypatch, None, {})
     assert _doctor(monkeypatch, "codex", "gpt-6.2-sol").model_answers is None
-    gateway.listing = ["llama3.1:8b"]
-    status = _doctor(monkeypatch, "ollama", "llama3.1:8b")
+    gateway.listing = ["qwen3-coder-30b"]
+    status = _doctor(monkeypatch, "lmstudio", "qwen3-coder-30b")
     assert status.model_answers is None and gateway.calls == []
     assert render_configured_model_line(status).endswith("- listed by the gateway")
+    # Ollama lists in its own format; it is never called from doctor either
+    gateway.payload = {"models": [{"name": "llama3.1:8b"}]}
+    assert _doctor(monkeypatch, "ollama", "llama3.1:8b").model_answers is None and gateway.calls == []
+
+
+def test_doctor_says_so_when_the_call_settled_nothing(monkeypatch, isolated_config_dir) -> None:
+    # Suspended but still listed: a block the gateway lifts by itself.
+    _Gateway(monkeypatch, ["gpt-6.2-sol"], {"gpt-6.2-sol": SUSPENDED_503})
+    status = _doctor(monkeypatch, "codex", "gpt-6.2-sol")
+    assert status.model_answers is None
+    assert "a call did not confirm it" in render_configured_model_line(status)

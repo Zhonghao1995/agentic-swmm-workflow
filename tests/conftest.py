@@ -447,3 +447,4 @@ def _never_probe_a_real_gateway(monkeypatch):
     monkeypatch.setattr(model_check, "_post_probe", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_check, "_probe_json", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_check, "_SERVED", {})
+    monkeypatch.setattr(model_check, "_UNDECIDED_AT", {})
