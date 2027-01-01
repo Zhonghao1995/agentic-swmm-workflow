@@ -434,3 +434,16 @@ def _never_draft_for_real(monkeypatch):
     one test file that exercises drafting injects a fake provider and clears
     the guard itself."""
     monkeypatch.setenv("AISWMM_NO_DRAFT", "1")
+
+
+@pytest.fixture(autouse=True)
+def _never_probe_a_real_gateway(monkeypatch):
+    """No test reaches a real model route (F-177): the session start and
+    doctor ask the configured route for one token, and a developer's own
+    config names a live gateway. Tests that exercise the check pass their
+    own probe or replace these functions."""
+    from agentic_swmm.providers import model_check
+
+    monkeypatch.setattr(model_check, "_post_probe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(model_check, "_probe_json", lambda *args, **kwargs: None)
+    monkeypatch.setattr(model_check, "_SERVED", {})

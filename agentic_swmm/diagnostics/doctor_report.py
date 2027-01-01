@@ -765,6 +765,9 @@ class LLMProviderStatus:
     configured_model: str = ""
     offered_models: tuple[str, ...] | None = None
     model_answers: bool | None = None
+    #: When the route refused the configured model: the first menu sibling
+    #: that answered a call, or "" when none did.
+    suggested_model: str = ""
 
 
 def collect_llm_provider_status() -> LLMProviderStatus:
@@ -791,15 +794,29 @@ def collect_llm_provider_status() -> LLMProviderStatus:
     configured_model = resolve_selection().model or ""
     offered: tuple[str, ...] | None = None
     answers: bool | None = None
+    suggested = ""
     if spec is not None and spec.detect_url:
         try:
-            from agentic_swmm.providers.model_check import model_answers, offered_models
+            from agentic_swmm.config import load_config
+            from agentic_swmm.providers import model_check
+            from agentic_swmm.providers.routes import resolved_base_url
 
+            # Ask the gateway the calls go to (an alternate port is config).
+            spec = model_check.at_base_url(spec, resolved_base_url(default_provider, load_config().get))
             key = provider_key_value(default_provider)
-            offered = offered_models(spec, key=key)
-            if offered and configured_model and configured_model not in offered:
-                # F-129: the listing fluctuates; a one-token call decides.
-                answers = model_answers(spec, configured_model, key=key)
+            offered = model_check.offered_models(spec, key=key)
+            if offered and configured_model and (spec.call_decides or configured_model not in offered):
+                # A one-token call decides: the listing fluctuates (F-129),
+                # and on 2027-01-01 the codex gateway still listed two models
+                # its ChatGPT login had stopped serving, so this line read
+                # "offered by the gateway" while every session failed (F-177).
+                # Only asked when the gateway answered the listing, so a
+                # machine without a gateway makes no call.
+                answers = model_check.model_answers(spec, configured_model, key=key, offered=offered)
+                if answers is False:
+                    suggested = model_check.first_answering_sibling(
+                        spec, configured_model, lambda candidate: model_check.model_answers(spec, candidate, key=key)
+                    ) or ""
         except Exception:  # pragma: no cover - a probe must never break doctor
             offered = None
     return LLMProviderStatus(
@@ -812,6 +829,7 @@ def collect_llm_provider_status() -> LLMProviderStatus:
         configured_model=configured_model,
         offered_models=offered,
         model_answers=answers,
+        suggested_model=suggested,
     )
 
 
@@ -936,27 +954,41 @@ _OPTOUT_FLAGS: tuple[tuple[str, str], ...] = (
 
 
 def render_configured_model_line(status: LLMProviderStatus) -> str:
-    """One line saying whether the gateway offers the configured model.
+    """One line saying whether the route serves the configured model.
 
     Live test 2026-09-03 (S38): the route read "ready" while its pinned
     model had disappeared from the gateway and every turn failed with 404.
+    Live probe 2027-01-01 (F-177): the line read "offered by the gateway"
+    for a model the listing still carried and the login refused. Where a
+    call was made it decides; the listing is context.
     """
     model = status.configured_model or "(none)"
     label = f"{'Configured model':21} {model[:20]:20}"
     offered = status.offered_models
     if offered is None:
         return f"  {label} - gateway not probed (no model listing for this route)"
+    if status.model_answers is False:
+        if status.suggested_model:
+            return (
+                f"  {label} - NOT served by this route (retired, or not on this plan); "
+                f"{status.suggested_model} answers: aiswmm model --provider "
+                f"{status.default_provider} --model {status.suggested_model}"
+            )
+        return (
+            f"  {label} - does not answer, and no other model on the route's menu does; "
+            f"check the login behind the route, then run aiswmm setup"
+        )
     if not offered:
         return f"  {label} - gateway lists no models; run aiswmm setup"
     if status.configured_model in offered:
-        return f"  {label} - offered by the gateway"
+        if status.model_answers is True:
+            return f"  {label} - listed by the gateway and answers a call"
+        return f"  {label} - listed by the gateway"
     shown = ", ".join(offered[:5]) + (", ..." if len(offered) > 5 else "")
     if status.model_answers is True:
         # F-129: the listing fluctuates; the model answered a call.
         return f"  {label} - not in the gateway listing but answers a call; kept (offered: {shown})"
-    if status.model_answers is False:
-        return f"  {label} - NOT offered by the gateway (a call returned model_not_found; offered: {shown}); run aiswmm setup"
-    return f"  {label} - NOT offered by the gateway listing (offered: {shown}); the listing fluctuates, a call decides; run aiswmm setup to pin another"
+    return f"  {label} - NOT in the gateway listing (offered: {shown}); the listing fluctuates, a call decides; run aiswmm setup to pin another"
 
 
 def collect_optout_status() -> list[OptOutFlagStatus]:

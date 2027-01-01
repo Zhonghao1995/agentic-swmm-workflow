@@ -441,34 +441,20 @@ _SWAP_NOTES_SAID: set[tuple[str, str]] = set()
 
 
 def _reconcile_model_with_gateway(provider_name: str, model: str | None) -> str | None:
-    """Swap a pinned model the gateway no longer offers for an offered sibling.
+    """Swap a pinned model the route stopped serving for the first menu sibling that answers.
 
-    The note is said once per process: the shell runs this per turn, and
-    the same sentence on every turn of a session was noise (live test
-    2026-09-03, S40).
+    On the codex route a one-token call decides, never the gateway's
+    listing: on 2027-01-01 the listing still carried gpt-5.6-sol after the
+    ChatGPT login stopped serving it, the refusal came as HTTP 400 and then
+    503 rather than the 404 this check knew, and the first fallback on the
+    menu was retired too (F-177). The decision is kept for the process and
+    the note is said once: the shell runs this per turn, and the same
+    sentence on every turn of a session was noise (live test 2026-09-03,
+    S40).
     """
-    try:
-        from agentic_swmm.agent.provider_preflight import provider_key_value
-        from agentic_swmm.providers.model_check import (
-            model_answers,
-            offered_models,
-            reconcile_model,
-            route_spec,
-        )
+    from agentic_swmm.agent.provider_preflight import served_model
 
-        spec = route_spec(provider_name)
-        if spec is None or not spec.detect_url:
-            return model
-        key = provider_key_value(provider_name)
-        offered = offered_models(spec, key=key)
-        answers: bool | None = None
-        if offered and model and model not in offered:
-            # Live finding F-129: the listing fluctuates while the model stays
-            # callable; a one-token call decides, never the listing alone.
-            answers = model_answers(spec, model, key=key)
-        chosen, note = reconcile_model(spec, model, offered, answers=answers)
-    except Exception:  # noqa: BLE001 - a probe must never break a session
-        return model
+    chosen, note = served_model(provider_name, model)
     if note:
         key = (provider_name, str(model))
         if key not in _SWAP_NOTES_SAID:
@@ -525,9 +511,10 @@ def run_openai_planner(
     provider_name, model = selection.route, selection.model
     if provider_name not in SUPPORTED_PROVIDERS:
         raise ValueError(f"unsupported planner provider: {provider_name}")
-    # A pinned model the gateway no longer offers used to fail every turn
-    # with a raw HTTP 404 (live test 2026-09-03, S38). Ask the gateway once
-    # per session, swap to an offered menu sibling and say so; an explicit
+    # A pinned model the route no longer serves used to fail every turn
+    # with a raw HTTP error (404 on 2026-09-03, S38; 400 on 2027-01-01,
+    # F-177). One call per process decides; a refused model is swapped for
+    # the first menu sibling that answers, and the swap is said; an explicit
     # --model is the user's call and is left alone.
     if not (args.model or "").strip():
         model = _reconcile_model_with_gateway(provider_name, model)

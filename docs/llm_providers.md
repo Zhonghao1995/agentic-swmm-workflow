@@ -35,7 +35,7 @@ Non-interactive setups keep working exactly as before and never prompt:
 
 ```bash
 aiswmm setup --provider openai            # classic path, no wizard
-aiswmm setup --provider groq --model llama-3.3-70b-versatile --fallback ollama
+aiswmm setup --provider groq --model openai/gpt-oss-120b --fallback ollama
 ```
 
 One route can also be configured directly:
@@ -69,7 +69,7 @@ set by hand:
 ```bash
 aiswmm config set provider.default openrouter
 aiswmm config set provider.fallback ollama          # optional, see below
-aiswmm config set openrouter.model "anthropic/claude-sonnet-4-6"
+aiswmm config set openrouter.model "anthropic/claude-sonnet-4.6"
 aiswmm config set custom.base_url "http://vllm.host:8000/v1"
 ```
 
@@ -132,6 +132,16 @@ is listening. Subscription terms are between you and your model vendor;
 aiswmm only speaks the open OpenAI-compatible protocol to an endpoint you
 choose.
 
+The vendor retires models on its own schedule. At the first turn of a session
+aiswmm asks the configured model for one token. When the subscription no
+longer serves it, the session continues on the first model of the route's
+menu that answers and says so in one line, with the command that pins the
+replacement:
+
+```bash
+aiswmm model --provider codex --model gpt-6.2-sol
+```
+
 ## Fallback chain
 
 `provider.fallback` names a route that takes over when the primary fails
@@ -149,8 +159,10 @@ aiswmm config set provider.fallback ollama
 ## Diagnostics
 
 `aiswmm doctor` reports the default route, its credential state, and the
-fallback route. `aiswmm login --status` prints the per-route table. Neither
-ever prints a secret.
+fallback route. On a gateway route it also asks the configured model for one
+token, and names a model that answers when yours is no longer served.
+`aiswmm login --status` prints the per-route table. Neither ever prints a
+secret.
 
 ## Rate limits and billing
 

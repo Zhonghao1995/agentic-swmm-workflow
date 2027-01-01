@@ -55,8 +55,15 @@ class RouteSpec:
     the user must supply one via config or env before the route works.
 
     ``detect_url`` is an optional local liveness/models probe the setup
-    wizard uses for detection hints and dynamic model listings; it is
-    never contacted by the runtime.
+    wizard uses for detection hints and dynamic model listings; the
+    runtime and doctor read the same listing to check the pinned model.
+
+    ``call_decides=True`` marks a gateway whose listing is not proof that
+    a model is served: the local gateway kept listing two models the
+    ChatGPT login behind it had stopped serving. On such a route the
+    runtime and doctor ask the pinned model for one token instead of
+    trusting the listing. Local runtimes leave it False: their listing is
+    what is installed, and a call there can load a model into memory.
     """
 
     name: str
@@ -69,6 +76,7 @@ class RouteSpec:
     keyless: bool = False
     detect_url: str = ""
     hint: str = ""
+    call_decides: bool = False
 
 
 ROUTES: dict[str, RouteSpec] = {
@@ -81,7 +89,10 @@ ROUTES: dict[str, RouteSpec] = {
             base_url="https://api.openai.com/v1",
             key_env="OPENAI_API_KEY",
             default_model="gpt-5.5",
-            model_menu=("gpt-5.5", "gpt-5.5-mini", "gpt-5.4"),
+            # Checked against the API on 2027-01-01: gpt-5.5-mini does not
+            # exist (404 model_not_found); each id below answered a text
+            # call and a tool call through this wire.
+            model_menu=("gpt-5.5", "gpt-6.2-sol", "gpt-6-luna"),
             hint="Billed per token; the shipped default.",
         ),
         RouteSpec(
@@ -104,9 +115,17 @@ ROUTES: dict[str, RouteSpec] = {
             wire=WIRE_OPENAI_CHAT,
             base_url="http://localhost:8317/v1",
             key_env="AISWMM_CODEX_API_KEY",
-            default_model="gpt-5.6-sol",
-            model_menu=("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"),
+            # The ChatGPT login stopped serving GPT-5.6 Sol and Terra: both
+            # left the Codex picker on 2026-12-02 and are refused with HTTP
+            # 400 since. Each id below answered a live call on 2027-01-01.
+            # gpt-6.2-sol is the stated successor of 5.6 Sol and the
+            # recommendation for Plus plans and above; gpt-6-luna is what
+            # Free and Go plans are served, and the swap at session start
+            # reaches it by trying the menu in order.
+            default_model="gpt-6.2-sol",
+            model_menu=("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"),
             keyless=True,
+            call_decides=True,
             detect_url="http://localhost:8317/v1/models",
             hint="Needs a local OpenAI-compatible gateway (CLIProxyAPI or OmniRoute) running.",
         ),
@@ -119,7 +138,9 @@ ROUTES: dict[str, RouteSpec] = {
             default_model="openai/gpt-5.5",
             model_menu=(
                 "openai/gpt-5.5",
-                "anthropic/claude-sonnet-4-6",
+                # OpenRouter spells versions with a dot; the hyphen form was
+                # never in its model list (checked 2027-01-01).
+                "anthropic/claude-sonnet-4.6",
                 "deepseek/deepseek-chat",
                 "qwen/qwen3-coder",
             ),
@@ -131,8 +152,11 @@ ROUTES: dict[str, RouteSpec] = {
             wire=WIRE_OPENAI_CHAT,
             base_url="https://api.deepseek.com/v1",
             key_env="DEEPSEEK_API_KEY",
-            default_model="deepseek-chat",
-            model_menu=("deepseek-chat", "deepseek-reasoner"),
+            # DeepSeek's changelog discontinued the names deepseek-chat and
+            # deepseek-reasoner on 2026-07-24; its pricing page and first-call
+            # example name these two (read 2027-01-01, not exercised with a key).
+            default_model="deepseek-flash",
+            model_menu=("deepseek-flash", "deepseek-v4-pro"),
         ),
         RouteSpec(
             name="groq",
@@ -140,8 +164,13 @@ ROUTES: dict[str, RouteSpec] = {
             wire=WIRE_OPENAI_CHAT,
             base_url="https://api.groq.com/openai/v1",
             key_env="GROQ_API_KEY",
-            default_model="llama-3.3-70b-versatile",
-            model_menu=("llama-3.3-70b-versatile", "qwen/qwen3-32b"),
+            # Groq's deprecations page shut down qwen/qwen3-32b (2026-07-17)
+            # and llama-3.3-70b-versatile for free and developer tiers
+            # (2026-08-16), naming openai/gpt-oss-120b as the replacement;
+            # both ids below are production models with tool use (read
+            # 2027-01-01, not exercised with a key).
+            default_model="openai/gpt-oss-120b",
+            model_menu=("openai/gpt-oss-120b", "openai/gpt-oss-20b"),
         ),
         RouteSpec(
             name="gemini",
