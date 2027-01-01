@@ -99,6 +99,17 @@ def test_the_watch_list_counts_runs_and_cases_and_marks_the_gate(workspace: Path
     assert "Promoted but still failing: 0" in out
 
 
+def _days_from_now(days: int) -> str:
+    """A UTC stamp ``days`` after the real clock.
+
+    The evidence rows below are recorded with the real clock, and these
+    tests need a promotion dated after them and failures dated after the
+    promotion. Fixed 2026-11 dates did that only until 2026-11-01; from
+    then on the evidence itself counted as recurrence and both tests failed.
+    """
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _promoted_tool_proposal(workspace: Path, decided: str) -> mod.Proposal:
     store_dir = workspace / "memory" / "store"
     kelowna = "runs/live-test-2026-09/2026-09-05/103702_downtown-kelowna-bc_run"
@@ -119,13 +130,13 @@ def _promoted_tool_proposal(workspace: Path, decided: str) -> mod.Proposal:
 def test_a_promoted_pattern_that_keeps_failing_is_flagged(workspace: Path) -> None:
     store_dir = workspace / "memory" / "store"
     # the evidence rows were recorded now; the promotion is dated after them
-    proposal = _promoted_tool_proposal(workspace, "2026-11-01T00:00:00Z")
+    proposal = _promoted_tool_proposal(workspace, _days_from_now(1))
     pattern = proposal.evidence["pattern"]
     assert watch.promoted_still_failing(store_dir) == []
     for n in range(3):
         append_row(store_dir / "run_failures.jsonl", {
             "schema_version": "1.2", "run_id": f"30000{n}_x_chat", "tool": "read_file", "failure_class": "path_resolution",
-            "summary": "file not found: /w/runs/2026-10-21/300000_x_run/06_run/model.rpt", "recorded_at": f"2026-11-1{n}T00:00:00Z",
+            "summary": "file not found: /w/runs/2026-10-21/300000_x_run/06_run/model.rpt", "recorded_at": _days_from_now(10 + n),
         })
     (flag,) = watch.promoted_still_failing(store_dir)
     assert flag["id"] == proposal.id and flag["runs_since"] == 3 and flag["pattern"] == pattern
@@ -137,13 +148,14 @@ def test_the_stats_count_months_recurrence_and_drafted_versus_template(workspace
     from agentic_swmm.commands import memory as memory_cmd
 
     store_dir = workspace / "memory" / "store"
-    _promoted_tool_proposal(workspace, "2026-11-01T00:00:00Z")
+    decided = _days_from_now(1)
+    _promoted_tool_proposal(workspace, decided)
     rejected = mod.propose_fact("imperial units", source_session_id="s2")
     mod.reject(rejected.id, reason="no")
     data = watch.proposal_stats(store_dir)
     months = data["months"]
     assert sum(m["proposed"] for m in months.values()) == 2
-    assert months["2026-11"]["promoted"] == 1 and sum(m["rejected"] for m in months.values()) == 1
+    assert months[decided[:7]]["promoted"] == 1 and sum(m["rejected"] for m in months.values()) == 1
     assert data["promoted_template"] == 1 and data["promoted_drafted"] == 0
     assert data["recurrence_after_promotion"] == [{"id": "001", "target": "memory/initial/tool_notes.md", "runs_since_promotion": 0}]
     assert memory_cmd.proposals_main(argparse.Namespace(all=False, json=True, refresh=False, proposal_id=None, draft=None, no_draft=True, model=None, watch=False, stats=True)) == 0
