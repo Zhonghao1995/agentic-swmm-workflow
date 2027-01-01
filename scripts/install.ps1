@@ -399,6 +399,32 @@ function Install-NodeViaWinget {
     return (Test-NodeOk)
 }
 
+function Invoke-Native {
+    # Run a native command whose stderr is not an error, and leave the verdict
+    # to its exit code (the caller checks $LASTEXITCODE).
+    #
+    # pip, npm and python write warnings, notices and progress to stderr on
+    # success. Under $ErrorActionPreference = 'Stop', Windows PowerShell 5.1
+    # turns the FIRST stderr line of a native command into a terminating error
+    # as soon as the stream is redirected, and Run-Step redirects every stream
+    # to capture the step's output. A step that succeeded then reported [FAIL]
+    # with that one line as its whole output: pip 26.3 (2026-11) began printing
+    # a BuildBackendWarning on every editable install, and every Windows
+    # install failed at "Python deps install" from that day on.
+    # Test-VenvImports guards the same hazard for the import probe.
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @()
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $FilePath @Arguments 2>&1 | ForEach-Object { "$_" }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Run-Step {
     param(
         [int]$StepNum,
@@ -481,7 +507,7 @@ function Do-PythonVenv {
         Write-Host "Existing venv was built with Python $existing; interpreter is now $wanted. Rebuilding."
         Remove-Item -Recurse -Force $VenvDir -ErrorAction SilentlyContinue
     }
-    & $script:ResolvedPython -m venv $VenvDir
+    Invoke-Native $script:ResolvedPython @('-m', 'venv', $VenvDir)
     if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
 }
 
@@ -505,11 +531,13 @@ function Test-VenvImports {
 
 function Install-PythonPackages {
     param([string]$VenvPython)
-    & $VenvPython -m pip install --upgrade pip
+    # Through Invoke-Native: pip writes warnings and notices to stderr on a
+    # successful install, and the exit code is the only verdict.
+    Invoke-Native $VenvPython @('-m', 'pip', 'install', '--upgrade', 'pip')
     if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
-    & $VenvPython -m pip install -r $ReqFile
+    Invoke-Native $VenvPython @('-m', 'pip', 'install', '-r', $ReqFile)
     if ($LASTEXITCODE -ne 0) { throw "pip install -r requirements failed" }
-    & $VenvPython -m pip install -e $RepoRoot
+    Invoke-Native $VenvPython @('-m', 'pip', 'install', '-e', $RepoRoot)
     if ($LASTEXITCODE -ne 0) { throw "pip install -e . failed" }
 }
 
@@ -533,7 +561,7 @@ function Do-PythonDeps {
         Write-Host "Installed packages do not import; rebuilding the virtualenv from scratch." -ForegroundColor Yellow
         Write-Host $failure
         Remove-Item -Recurse -Force $VenvDir -ErrorAction SilentlyContinue
-        & $script:ResolvedPython -m venv $VenvDir
+        Invoke-Native $script:ResolvedPython @('-m', 'venv', $VenvDir)
         if ($LASTEXITCODE -ne 0) { throw "venv rebuild failed" }
         Install-PythonPackages $venvPython
         $failure = Test-VenvImports $venvPython
@@ -572,10 +600,12 @@ function Do-McpInstall {
             $dir = Split-Path -Parent $_
             Push-Location $dir
             try {
+                # Through Invoke-Native: npm prints notices and deprecation
+                # warnings to stderr on a successful install.
                 if (Test-Path (Join-Path $dir 'package-lock.json')) {
-                    & npm ci
+                    Invoke-Native 'npm' @('ci')
                 } else {
-                    & npm install
+                    Invoke-Native 'npm' @('install')
                 }
                 if ($LASTEXITCODE -ne 0) { throw "npm failed in $dir" }
                 $count++
