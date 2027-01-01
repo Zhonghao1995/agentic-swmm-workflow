@@ -2,6 +2,72 @@
 
 All notable changes to Agentic SWMM Workflow are documented here.
 
+## v0.9.6 - Current models, and a Windows install that finishes (2027-01-01)
+
+4 commits since v0.9.5. The test suite grew from 4,143 to 4,215.
+
+Two things changed outside the repository after v0.9.5 and broke it for
+real users. This release absorbs both.
+
+The ChatGPT subscription stopped serving GPT-5.6 Sol and Terra. The `codex`
+route shipped the first as its default, so sessions on that route failed
+with a raw HTTP error while `aiswmm doctor` reported the model as offered.
+The route now defaults to `gpt-6.2-sol`, and a configuration that still
+names a retired model keeps working: the session continues on a model that
+answers and says so once.
+
+A pip release began printing a warning on the error stream during a
+successful install. The Windows installer read any such line as a failure,
+so the one-line install stopped at "Python deps install" on every Windows
+machine, x64 and ARM. The installer now judges a native command by its exit
+code.
+
+After upgrading, nothing needs to be configured. To pin the new model
+yourself, on this version or on v0.9.5:
+
+```bash
+aiswmm model --provider codex --model gpt-6.2-sol
+```
+
+### Providers: a retired subscription model is replaced by one that answers (2027-01-01)
+
+- The `codex` route defaults to `gpt-6.2-sol`. Its menu is `gpt-6.2-sol`,
+  `gpt-6.3-astra`, `gpt-6.1-terra` and `gpt-6-luna`, each of which answers
+  today.
+- On the `codex` route a one-token call decides whether the configured
+  model is served, once per process. A model the subscription no longer
+  serves is replaced for the session by the first model of the menu that
+  answers, and one line names the command that pins the replacement. A
+  model passed with `--model` is left alone.
+- The session, the proposal drafter and the gap fill resolve the model the
+  same way, and all of them follow a gateway configured on another port.
+- `aiswmm doctor` reports what a call found. For a model that is no longer
+  served it names one that answers and the command that pins it; it no
+  longer reports a model as offered because a listing carries it.
+- A failed call that names an unserved model ends with the command to run
+  next, whichever form the refusal takes.
+- `aiswmm gateway status` sends the route key, so a healthy gateway that
+  requires a key reads as serving.
+- The route menus drop ids their vendors no longer serve: `openai` offers
+  `gpt-5.5`, `gpt-6.2-sol` and `gpt-6-luna`; `deepseek` defaults to
+  `deepseek-flash`; `groq` defaults to `openai/gpt-oss-120b`; the
+  `openrouter` menu spells `anthropic/claude-sonnet-4.6` the way OpenRouter
+  does.
+
+### Install (Windows): a warning on the error stream no longer fails a step (2027-01-01)
+
+- The Windows installer runs pip, venv and npm through one helper that
+  leaves the verdict to the exit code. A warning printed during a
+  successful install no longer stops the one-line install.
+
+### Tests: the watch list tests no longer depend on the calendar (2027-01-01)
+
+- Two tests used fixed dates and failed once the calendar passed them,
+  which turned the test job red for every pull request. They now date
+  their records relative to the clock.
+- No test reaches a real model route: the suite replaces the transport of
+  the model check for every test.
+
 ## v0.9.5 - Memory that learns, and a human who decides (2026-10-27)
 
 42 commits since v0.9.4. The test suite grew from 4,067 to 4,143.
